@@ -1,0 +1,12 @@
+{
+  "bind_host": "127.0.0.1",
+  "port": 18765,
+  "api_token": "REPLACE_WITH_A_RANDOM_SECRET",
+  "accounts_file": "D:/your-upload-project/accounts.json",
+  "upload_project": "D:/star-datacenter/services/group-uploader",
+  "callback_url": "http://127.0.0.1:3000",
+  "callback_token": "REPLACE_WITH_A_DIFFERENT_RANDOM_SECRET",
+  "allowed_origins": [],
+  "scan_timeout_seconds": 600,
+  "poll_interval_seconds": 2
+}

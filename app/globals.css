@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+/* Tailwind v4 默认以 prefers-color-scheme 驱动 dark:，
+   本项目改为由 <html class="dark"> 显式控制，便于顶栏手动切换主题。 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    @apply bg-white text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    @apply bg-zinc-900/10 dark:bg-zinc-100/20;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(228 228 231) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-zinc-200 dark:bg-zinc-800;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+    opacity: 0.5;
+  }
+  70% {
+    box-shadow: 0 0 0 6px currentColor;
+    opacity: 0;
+  }
+  100% {
+    box-shadow: 0 0 0 0 currentColor;
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.revenue-scroll { scrollbar-width: thin; scrollbar-color: #d4d4d8 transparent; }
+.revenue-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
+.revenue-scroll::-webkit-scrollbar-track { background: transparent; }
+.revenue-scroll::-webkit-scrollbar-thumb { background: #d4d4d8; border: 1px solid transparent; background-clip: padding-box; border-radius: 999px; }
+.revenue-scroll:hover { scrollbar-color: #a1a1aa transparent; }
+.revenue-scroll::-webkit-scrollbar-thumb:hover { background: #a1a1aa; }
+.revenue-scroll::-webkit-scrollbar-corner { background: transparent; }
+.dark .revenue-scroll { scrollbar-color: #52525b transparent; }
+.dark .revenue-scroll::-webkit-scrollbar-thumb { background: #52525b; }

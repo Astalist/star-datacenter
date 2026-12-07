@@ -1,0 +1,33 @@
+node_modules
+.next
+dist
+.env
+.env.local
+server/data/state.json
+.tools
+*.log
+coverage
+__pycache__/
+*.pyc
+
+# 所有服务的实际配置和账号文件（保留示例文件）
+services/**/config.json
+services/**/accounts.json
+services/**/accounts.json.*
+services/**/config.local.json
+
+# 登录态锁目录
+services/scan/.profile-locks/
+
+# 备份和日志目录
+backups/
+logs/
+
+# Python 虚拟环境
+.venv/
+
+# 构建缓存
+*.tsbuildinfo
+
+# 保留示例文件（放最后，优先级高于上面的排除）
+!services/scan/config.example.json

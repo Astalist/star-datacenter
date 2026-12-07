@@ -1,0 +1,36 @@
+process.env.STAR_GROUP_MANAGER_DISABLED='1';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
+const {randomUUID}=require('node:crypto');require('@next/env').loadEnvConfig(process.cwd(),true);
+const dir=path.resolve('.tools/group-tests');fs.mkdirSync(dir,{recursive:true});
+for(const name of ['group-manager','account-groups','mysql','demo-data','account-login','runtime-settings','star-server-cache'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync('lib/'+name+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText);
+const groups=require(path.join(dir,'account-groups.js')),db=require(path.join(dir,'mysql.js'));
+const id='test-group-'+randomUUID(),offlineId='test-group-offline-'+randomUUID(),key='group-test-'+randomUUID();
+const draft={id:key,name:'测试分组',description:'临时验证',folder:'D:/test-video-source',profileRoot:'D:/test-profiles-'+randomUUID(),filePattern:'*.mp4',recursive:false};
+(async()=>{try{
+ await groups.changeGroups({action:'save',group:draft});
+ let group=(await groups.readGroups()).find(g=>g.id===key);assert.equal(group.folder,draft.folder);
+ await groups.changeGroups({action:'save',group:{...draft,folder:'D:/test-video-changed',recursive:true}});
+ group=(await groups.readGroups()).find(g=>g.id===key);assert.equal(group.folder,'D:/test-video-changed');assert.equal(group.recursive,true);
+ await db.withTransaction(c=>c.execute("INSERT INTO account_info(account_id,account_status,account_group) VALUES(?,'online',1)",[id]));
+ await groups.changeGroups({action:'assign',accountIds:[id],groupId:key});
+ const current=async()=>(await db.queryRows('SELECT account_group FROM account_info WHERE account_id=?',[id]))[0].account_group;
+ const assigned=Number(await current());assert.ok(assigned>2);
+ await db.withTransaction(async c=>{await c.execute("UPDATE account_info SET account_status='offline' WHERE account_id=?",[id]);await groups.syncAccountGroup(c,id,'offline');});assert.equal(Number(await current()),2);
+ await assert.rejects(groups.changeGroups({action:'assign',accountIds:[id],groupId:key}));assert.equal(Number(await current()),2);
+ await db.withTransaction(async c=>{await c.execute("UPDATE account_info SET account_status='online' WHERE account_id=?",[id]);await groups.syncAccountGroup(c,id,'online','scan');});assert.equal(Number(await current()),1);
+ await assert.rejects(groups.changeGroups({action:'save',group:{...draft,id:'group-offline'}}));
+ await assert.rejects(groups.changeGroups({action:'delete',groupId:'group-offline'}));
+ await assert.rejects(groups.changeGroups({action:'assign',accountIds:[id],groupId:'group-offline'}));
+ const groupId=Number((await db.queryRows('SELECT id FROM account_upload_group WHERE group_key=?',[key]))[0].id);
+ await db.withTransaction(async c=>{
+  await c.execute("INSERT INTO account_info(account_id,account_status,account_group) VALUES(?,'offline',?)",[offlineId,groupId]);
+  await c.execute('INSERT INTO account_group_assignment(account_id,upload_group_id) VALUES(?,1)',[offlineId]);
+  await c.execute("INSERT INTO account_login_binding(account_id,scan_account_id,expected_user_id,enabled,profile_path) VALUES(?,?,?,1,?)",[offlineId,offlineId,offlineId,'D:/test-profiles/edge-offline']);
+ });
+ await groups.changeGroups({action:'delete',groupId:key});assert.equal(Number(await current()),1);
+ assert.equal(Number((await db.queryRows('SELECT account_group FROM account_info WHERE account_id=?',[offlineId]))[0].account_group),2);
+ assert.equal(Number((await db.queryRows('SELECT upload_group_id FROM account_group_assignment WHERE account_id=?',[offlineId]))[0].upload_group_id),1);
+ assert.equal((await db.queryRows('SELECT profile_action FROM account_login_binding WHERE account_id=?',[offlineId]))[0].profile_action,'delete');
+ assert.ok(!(await groups.readGroups()).some(g=>g.id===key));
+ console.log('PASS group persistence, directory edit, assignment, offline isolation, rescanned default group, protected system groups, offline-safe group deletion');
+}finally{await db.withTransaction(async c=>{for(const accountId of [id,offlineId]){await c.execute('DELETE FROM account_group_assignment WHERE account_id=?',[accountId]);await c.execute('DELETE FROM account_login_binding WHERE account_id=?',[accountId]);await c.execute('DELETE FROM account_info WHERE account_id=?',[accountId]);}await c.execute('DELETE FROM account_upload_group WHERE group_key=?',[key]);});await global.starMysqlPool.end();}})().catch(e=>{console.error(e);process.exitCode=1});
