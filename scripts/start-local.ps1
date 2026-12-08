@@ -5,6 +5,9 @@ $configPath = Join-Path $root 'services\scan\config.json'
 $scanScript = Join-Path $root 'services\scan\scan_service.py'
 $nextCli = Join-Path $root 'node_modules\next\dist\bin\next'
 $logDir = Join-Path $root '.tools\startup'
+$python = Join-Path $root '.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $python)) { $python = (Get-Command python.exe -ErrorAction Stop).Source }
+$env:PYTHON_EXECUTABLE = $python
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing scan config: $configPath" }
 if (-not (Test-Path -LiteralPath $nextCli)) { throw 'Missing Next.js dependencies. Run npm install first.' }
@@ -41,7 +44,6 @@ $scanListener = Get-Listener $scanPort
 if ($scanListener) {
     Write-Host "Scan service already listens on $scanPort (PID $($scanListener.OwningProcess))."
 } else {
-    $python = (Get-Command python.exe -ErrorAction Stop).Source
     $scanOut = Join-Path $logDir 'scan.out.log'
     $scanErr = Join-Path $logDir 'scan.err.log'
     $scan = Start-Process -FilePath $python -ArgumentList @('-u', $scanScript, '--config', $configPath) -WorkingDirectory $root -RedirectStandardOutput $scanOut -RedirectStandardError $scanErr -WindowStyle Hidden -PassThru
@@ -70,24 +72,31 @@ if ($webListener) {
 Wait-Ready "http://127.0.0.1:$webPort/" @{} 'Datacenter' (Join-Path $logDir 'next.err.log')
 Write-Host "Ready: http://127.0.0.1:$webPort/"
 
-$lanAddress = '10.1.60.61'
-$proxyScript = Join-Path $root 'scripts\lan_dashboard_proxy.py'
-$lanListener = Get-Listener $webPort $lanAddress
-if ($lanListener) {
-    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($lanListener.OwningProcess)"
-    if (-not $owner -or $owner.CommandLine -notlike "*$proxyScript*") {
-        throw "LAN port $lanAddress`:$webPort belongs to another program."
-    }
-    Write-Host "LAN proxy already listens (PID $($lanListener.OwningProcess))."
+$lanConfiguration = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } | Select-Object -First 1
+$lanAddress = $lanConfiguration.IPv4Address |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+    Select-Object -First 1 -ExpandProperty IPAddress
+if (-not $lanAddress) {
+    Write-Host 'No active LAN IPv4 address found. The local dashboard is available.'
 } else {
-    $python = (Get-Command python.exe -ErrorAction Stop).Source
-    $proxy = Start-Process -FilePath $python -ArgumentList @('-u', $proxyScript) -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logDir 'lan-proxy.out.log') -RedirectStandardError (Join-Path $logDir 'lan-proxy.err.log') -WindowStyle Hidden -PassThru
-    Start-Sleep -Milliseconds 500
-    if ($proxy.HasExited) { throw "LAN proxy exited during startup. Check $(Join-Path $logDir 'lan-proxy.err.log')" }
-    Write-Host "Started LAN proxy (PID $($proxy.Id))."
+    $proxyScript = Join-Path $root 'scripts\lan_dashboard_proxy.py'
+    $env:STAR_DASHBOARD_LISTEN_HOST = $lanAddress
+    $lanListener = Get-Listener $webPort $lanAddress
+    if ($lanListener) {
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($lanListener.OwningProcess)"
+        if (-not $owner -or $owner.CommandLine -notlike "*$proxyScript*") {
+            throw "LAN port $lanAddress`:$webPort belongs to another program."
+        }
+        Write-Host "LAN proxy already listens (PID $($lanListener.OwningProcess))."
+    } else {
+        $proxy = Start-Process -FilePath $python -ArgumentList @('-u', $proxyScript) -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logDir 'lan-proxy.out.log') -RedirectStandardError (Join-Path $logDir 'lan-proxy.err.log') -WindowStyle Hidden -PassThru
+        Start-Sleep -Milliseconds 500
+        if ($proxy.HasExited) { throw "LAN proxy exited during startup. Check $(Join-Path $logDir 'lan-proxy.err.log')" }
+        Write-Host "Started LAN proxy (PID $($proxy.Id))."
+    }
+    Wait-Ready "http://$lanAddress`:$webPort/" @{} 'LAN dashboard' (Join-Path $logDir 'lan-proxy.err.log')
+    Write-Host "LAN: http://$lanAddress`:$webPort/"
 }
-Wait-Ready "http://$lanAddress`:$webPort/" @{} 'LAN dashboard' (Join-Path $logDir 'lan-proxy.err.log')
-Write-Host "LAN: http://$lanAddress`:$webPort/"
 
 $dramaCollector = Join-Path $root 'scripts\collect_star_drama_live.py'
 $collectorProcess = Get-CimInstance Win32_Process | Where-Object {
@@ -96,7 +105,6 @@ $collectorProcess = Get-CimInstance Win32_Process | Where-Object {
 if ($collectorProcess) {
     Write-Host "Drama collector already runs (PID $($collectorProcess.ProcessId)); restart it to load schedule changes."
 } else {
-    $python = (Get-Command python.exe -ErrorAction Stop).Source
     $collector = Start-Process -FilePath $python -ArgumentList @('-u', $dramaCollector, '--daemon') -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logDir 'drama-collector.out.log') -RedirectStandardError (Join-Path $logDir 'drama-collector.err.log') -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 1000
     if ($collector.HasExited) { throw "Drama collector exited during startup. Check $(Join-Path $logDir 'drama-collector.err.log')" }

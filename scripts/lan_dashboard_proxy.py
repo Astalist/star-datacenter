@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import select
 import socket
 import threading
 
-LISTEN = ('10.1.60.61', 3000)
+LISTEN = (os.environ.get('STAR_DASHBOARD_LISTEN_HOST', '10.1.60.61'), 3000)
 UPSTREAM = ('127.0.0.1', 3000)
 ALLOWED = ipaddress.ip_network('10.1.0.0/16')
 
