@@ -1137,6 +1137,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             return self._error(401, "unauthorized", "缺少或错误的 API Token")
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+        if path.startswith("/api/login/scan"):
+            return self._error(HTTPStatus.GONE, "scan_disabled", "扫码登录已停用，请通过登录态导入工具添加账号")
         if path in ("", "/"):
             return self._json(200, {"ok": True, "service": "xingtu-scan"})
         try:

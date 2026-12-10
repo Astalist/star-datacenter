@@ -12,7 +12,11 @@ export async function ensureGroupManager() {
   await mkdir(folder,{recursive:true});
   const log=await open(path.join(folder,'manager.log'),'a');
   try {
-    const child=spawn(process.env.PYTHON_EXECUTABLE||'python',['-u',path.join(root,'scripts/group_manager.py')],{cwd:root,windowsHide:true,detached:true,stdio:['ignore',log.fd,log.fd]});
+    const configuredPython=process.env.PYTHON_EXECUTABLE||'python';
+    const python=process.platform==='win32'
+      ? configuredPython.replace(/python(?:\.exe)?$/i,'pythonw.exe')
+      : configuredPython;
+    const child=spawn(python,['-u',path.join(root,'scripts/group_manager.py')],{cwd:root,windowsHide:true,detached:true,stdio:['ignore',log.fd,log.fd]});
     await new Promise<void>((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
     child.unref();
   } finally {await log.close();}

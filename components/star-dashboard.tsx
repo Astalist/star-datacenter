@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CirclePlay, FolderTree, KeyRound, WalletCards, WifiOff } from "lucide-react";
+import { CirclePlay, FolderTree, WalletCards, WifiOff } from "lucide-react";
 import {
   dateWindowLabel,
   initialGroups,
@@ -28,9 +28,7 @@ import { UploadAuditView } from "./views/upload-audit";
 import { ManagementView } from "./views/management";
 import { GroupsView } from "./views/groups";
 import { SettingsView } from "./views/settings";
-import { AccountEnrollment } from "./account-enrollment";
 import { money, compact, shortDate } from "./format";
-import { Button } from "./ui/button";
 import { adaptStarDirectory, type StarDirectoryPayloadLocal } from "@/lib/database-adapter";
 import { useStarQuery } from "@/lib/use-star-query";
 import { clearStarCache, fetchStarApi, refreshStarCache, type StarAccountDetailPayload } from "@/lib/star-api";
@@ -65,9 +63,6 @@ export function StarDashboard() {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [selected, setSelected] = useState<Account | null>(null);
-  const [scanJob, setScanJob] = useState<{ id: string; accountId: string; enrollment?: boolean } | null>(null);
-  const [scanVisible, setScanVisible] = useState(false);
-  const [newAccount, setNewAccount] = useState<{ accountId: string } | null>(null);
   const [settingsTab, setSettingsTab] = useState<"sources" | "login">("sources");
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -181,21 +176,16 @@ export function StarDashboard() {
   };
   const openAccount = (account: Account) => setSelected(accounts.find((row) => row.id === account.id) ?? account);
 
-  const reconnect = (id: string) => {
-    const account = accounts.find((item) => item.id === id);
-    if (!account) return;
-    setSelected(null);
-    setNewAccount({ accountId: id });
-  };
   const changeGroup = async (body: { action: string; groupId?: string; accountIds?: string[]; group?: AccountGroup }) => {
     try {
       const response=await fetch('/api/groups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
       const payload=await response.json();
       if(!response.ok || !payload.ok)throw new Error(payload.error || '分组保存失败');
       if(['save','assign','delete'].includes(body.action))clearStarCache(['directory']);
+      const fallbackGroupId = payload.groups.find((group: AccountGroup) => group.id !== body.groupId)?.id ?? '';
       setDataset(current=>({...current,groups:payload.groups as AccountGroup[],accounts:current.accounts.map(account=>
         body.action==='assign'&&body.accountIds?.includes(account.id)?{...account,groupId:body.groupId!}:
-        body.action==='delete'&&account.groupId===body.groupId?{...account,groupId:account.status==='offline'?'group-offline':'group-default'}:account)}));
+        body.action==='delete'&&account.groupId===body.groupId?{...account,groupId:fallbackGroupId}:account)}));
       return true;
     }catch(error){push(error instanceof Error ? error.message : '分组保存失败','error');return false;}
   };
@@ -264,57 +254,19 @@ export function StarDashboard() {
       {page === "materials" && <MaterialsView range={materialRange} onRangeChange={setMaterialRange} accounts={accounts} available={availableWindow} />}
       {page === "dramas" && <DramasView range={dramaRange} onRangeChange={setDramaRange} accounts={accounts} available={dramaAvailableWindow} />}
       {page === "upload-audit" && <UploadAuditView range={auditRange} onRangeChange={setAuditRange} accounts={accounts} />}
-      {page === "management" && <ManagementView accounts={accounts} groups={groups} logs={logs} onReconnect={reconnect} onOpenAccount={openAccount} onAddAccount={() => setNewAccount({ accountId: "" })} />}
+      {page === "management" && <ManagementView accounts={accounts} groups={groups} logs={logs} onOpenAccount={openAccount} />}
       {page === "groups" && <GroupsView groups={groups} accounts={accounts} onSaveGroup={saveGroup} onDeleteGroup={deleteGroup} onAssign={assignAccount} />}
       {page === "settings" && hydrated && <SettingsView initialTab={settingsTab} settings={settings} groups={groups} imported={imported} onSave={saveSettings} onNotify={push} onImport={importData} onExport={exportData} onResetData={resetData} />}
     </>}
-    {selected && <AccountDetail account={accounts.find(account => account.id === selected.id) ?? selected} window={accountRange} group={groups.find((item) => item.id === selected.groupId)} onClose={() => setSelected(null)} onReconnect={reconnect} />}
-    {newAccount && <AccountEnrollment accountId={newAccount.accountId} onClose={() => setNewAccount(null)} onSettings={() => { setNewAccount(null); setSettingsTab("login"); setPage("settings"); }} onStarted={job => { setNewAccount(null); setScanJob(job); setScanVisible(true); }} />}
-    {scanJob && <ScanProgress key={scanJob.id} job={scanJob} open={scanVisible} onClose={() => setScanVisible(false)} onFinished={(succeeded) => {
-      addLog(succeeded ? "扫码身份与登录态验证通过" : "扫码未完成", scanJob.accountId, succeeded ? "success" : "warning");
-    }} />}
+    {selected && <AccountDetail account={accounts.find(account => account.id === selected.id) ?? selected} window={accountRange} group={groups.find((item) => item.id === selected.groupId)} onClose={() => setSelected(null)} />}
   </StarShell>;
 }
 
-function ScanProgress({ job, open, onClose, onFinished }: { open: boolean; job: { id: string; accountId: string; enrollment?: boolean }; onClose: () => void; onFinished: (succeeded: boolean) => void }) {
-  const [message, setMessage] = useState("请在扫码服务所在机器弹出的浏览器中扫码，完成后会验证并保存登录态。");
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const controller = new AbortController();
-    const poll = async () => {
-      try {
-        const response = await fetch(`/api/login/scan?job_id=${encodeURIComponent(job.id)}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
-        const payload = await response.json();
-        if (!response.ok || !payload.ok) throw new Error(payload.error || "无法获取扫码进度");
-        if (stopped) return;
-        const terminal = ["succeeded", "failed", "cancelled"].includes(payload.job.state);
-        setMessage(payload.job.message || "等待扫码…");
-        if (terminal) { setDone(true); onFinished(payload.job.state === "succeeded"); return; }
-      } catch (error) {
-        if (stopped) return;
-        setMessage((error instanceof Error ? error.message : "查询失败") + "；正在重试，账号状态尚未改为正常。");
-      }
-      if (!stopped) timer = setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-    // 每个任务只建立一个轮询，父组件刷新不重启它。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.id]);
-  if (!open) return null;
-  return <Sheet title="账号扫码授权" description={job.accountId} onClose={onClose}>
-    <div className="space-y-4"><p role="status" className="text-sm text-zinc-600 dark:text-zinc-300">{message}</p><p className="text-xs text-zinc-400">{done ? "结果已记录；展示数据将在手动或定时刷新后更新。" : "关闭面板不会中断扫码；再次点击重新授权可查看同一任务。"}</p><Button variant="outline" onClick={onClose}>{done ? "完成" : "关闭面板"}</Button></div>
-  </Sheet>;
-}
-
-function AccountDetail({ account, window, group, onClose, onReconnect }: {
+function AccountDetail({ account, window, group, onClose }: {
   account: Account;
   window: DateWindow;
   group?: AccountGroup;
   onClose: () => void;
-  onReconnect: (id: string) => void;
 }) {
   const { data: values, error, loading } = useStarQuery<StarAccountDetailPayload>({ section: "account-detail", accountId: account.id, start: window.start, end: window.end });
   return <Sheet title={account.name} description={`${account.platform} · ${account.handle}`} onClose={onClose}>
@@ -327,7 +279,7 @@ function AccountDetail({ account, window, group, onClose, onReconnect }: {
       {values && !values.hasRecords && <p className="text-xs text-zinc-400">所选日期内尚无该账号的收益、播放日报。</p>}
       {account.signature && <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><p className="text-[10px] font-medium text-zinc-500">账号简介</p><p className="mt-2 whitespace-pre-line text-xs leading-5 text-zinc-600 dark:text-zinc-300">{account.signature}</p></div>}
       {account.lastError && <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"><WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0" />{account.lastError}</div>}
-      {(!account.loginBound || ["offline", "unknown", "error"].includes(account.status)) ? <Button className="w-full justify-center" onClick={() => onReconnect(account.id)}><KeyRound className="h-3.5 w-3.5" />{account.loginBound ? "重新授权" : "新增账号"}</Button> : <div className="flex items-center gap-2 rounded-lg bg-zinc-50 p-3 text-[10px] text-zinc-500 dark:bg-zinc-800"><FolderTree className="h-3.5 w-3.5" />{account.status === "unknown" ? "账号授权状态暂未提供；取片目录以所属分组配置为准。" : "按所属分组目录获取待上传素材。"}</div>}
+      <div className="flex items-center gap-2 rounded-lg bg-zinc-50 p-3 text-[10px] text-zinc-500 dark:bg-zinc-800"><FolderTree className="h-3.5 w-3.5" />登录态通过批量导入维护，取片目录以所属分组配置为准。</div>
     </div>
   </Sheet>;
 }

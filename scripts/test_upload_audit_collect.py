@@ -3,7 +3,10 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from collect_star_drama_live import CST
-from upload_audit_collect import account_day_plan, audit_days, direct_day_uploads, direct_review_statuses
+from upload_audit_collect import (
+    account_day_plan, audit_days, default_audit_day, direct_day_uploads,
+    direct_review_statuses,
+)
 
 
 class UploadAuditAccountDayTest(unittest.TestCase):
@@ -54,6 +57,11 @@ class UploadAuditAccountDayTest(unittest.TestCase):
     def test_audit_days_includes_both_backfill_boundaries(self):
         self.assertEqual(audit_days(None, '2026-11-19', '2026-11-21'),
                          ['2026-11-19', '2026-11-20', '2026-11-21'])
+
+    def test_default_audit_day_is_previous_shanghai_calendar_day(self):
+        now = datetime(2026, 11, 21, 0, 15, tzinfo=CST)
+
+        self.assertEqual(default_audit_day(now), '2026-11-20')
 
 
 if __name__ == '__main__':

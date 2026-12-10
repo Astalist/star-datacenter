@@ -74,7 +74,6 @@ async function assign(c:PoolConnection,accountIds:unknown,groupId:unknown){
  for(const id of [...new Set(accountIds)].sort()){
   const [rows]=await c.execute<Row[]>('SELECT a.account_status,a.account_group,g.desired_running,g.run_state FROM account_info a LEFT JOIN account_upload_group g ON g.id=a.account_group WHERE a.account_id=? FOR UPDATE',[id]);
   if(!rows[0])throw new GroupError('账号不存在',404);
-  if(rows[0].account_status==='offline')throw new GroupError('掉线账号请先重新扫码，成功后会进入默认组');
   if(active(rows[0]))throw new GroupError('请先暂停账号所在分组，再迁移登录态');
   const [scanning]=await c.execute<Row[]>("SELECT id FROM account_scan_job WHERE account_id=? AND state NOT IN ('succeeded','failed','cancelled') LIMIT 1",[id]);
   if(scanning.length)throw new GroupError('账号正在扫码，请完成后再迁移');
@@ -87,12 +86,9 @@ async function assign(c:PoolConnection,accountIds:unknown,groupId:unknown){
  }
 }
 export async function syncAccountGroup(c:PoolConnection,accountId:string,status:string,source='',preserveProfile=false){
- if(status==='offline'){
-  await c.execute('UPDATE account_info SET account_group=2 WHERE account_id=?',[accountId]);
-  if(!preserveProfile)await c.execute("UPDATE account_login_binding SET profile_action=IF(profile_path='','none','delete'),desired_profile_root='',profile_revision=profile_revision+1,profile_error='' WHERE account_id=?",[accountId]);
- }
- if(status==='online'&&source==='scan')await c.execute('UPDATE account_info SET account_group=1 WHERE account_id=?',[accountId]);
- if(status==='offline'||(status==='online'&&source==='scan'))await c.execute('INSERT INTO account_group_assignment(account_id,upload_group_id) VALUES(?,1) ON DUPLICATE KEY UPDATE upload_group_id=1',[accountId]);
+ // Login health is represented by account_status. Keep group membership and
+ // profile storage intact so an outage never moves or deletes account data.
+ void c; void accountId; void status; void source; void preserveProfile;
 }
 export async function changeGroups(body:Record<string,unknown>){
  await withTransaction(async c=>{
@@ -123,10 +119,11 @@ export async function changeGroups(body:Record<string,unknown>){
     const [moving]=await c.execute<Row[]>(`SELECT b.account_id FROM account_login_binding b WHERE b.account_id IN (${accountIds.map(()=>'?').join(',')}) AND b.profile_action<>'none' LIMIT 1`,accountIds);
     if(moving.length)throw new GroupError('组内登录态正在迁移或清理，请完成后再删除分组');
    }
-   const online=members.filter(m=>m.account_status!=='offline').map(m=>m.account_id);
-   const offline=members.filter(m=>m.account_status==='offline').map(m=>m.account_id);
-   if(online.length)await assign(c,online,'group-default');
-   for(const accountId of offline)await syncAccountGroup(c,accountId,'offline');
+   if(accountIds.length){
+    const [destinations]=await c.execute<Row[]>("SELECT group_key FROM account_upload_group WHERE deleted=0 AND id<>? AND (system_type IS NULL OR system_type='default') ORDER BY id LIMIT 1 FOR UPDATE",[g.id]);
+    if(!destinations[0])throw new GroupError('请先将账号移入其他分组，再删除当前分组');
+    await assign(c,accountIds,destinations[0].group_key);
+   }
    await c.execute('UPDATE account_upload_group SET deleted=1,desired_running=0 WHERE id=?',[g.id]);return;
   }
   if(body.action==='importLegacy')return;

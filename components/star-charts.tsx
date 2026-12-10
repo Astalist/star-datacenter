@@ -19,7 +19,7 @@ export function RevenueChart({ data, label }: { data: TrendPoint[]; label: strin
   }, [data]);
   if (!data.length) return null;
   const grid = [0, 1, 2, 3, 4];
-  const labels = [0, Math.floor(data.length / 4), Math.floor(data.length / 2), Math.floor(data.length * .75), data.length - 1];
+  const labels = [...new Set([0, Math.floor(data.length / 4), Math.floor(data.length / 2), Math.floor(data.length * .75), data.length - 1])];
   return <div className="relative">
     <svg viewBox={`0 0 ${chart.width} ${chart.height}`} className="h-[260px] w-full overflow-visible" preserveAspectRatio="none" onMouseLeave={() => setHover(null)} onMouseMove={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setHover(Math.max(0, Math.min(data.length - 1, Math.round(((event.clientX - rect.left) / rect.width) * (data.length - 1))))); }}>
       <defs><linearGradient id="star-revenue-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".18" /><stop offset="100%" stopColor="currentColor" stopOpacity=".01" /></linearGradient></defs>

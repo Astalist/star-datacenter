@@ -296,7 +296,7 @@ export async function reportUpload(body: Record<string, unknown>) {
     if (event === "auth_verified") {
       const uid = identifier(body.verified_user_id, "verified_user_id", 128);
       if (!bindings[0] || bindings[0].expected_user_id !== uid) throw new LoginError("上传校验的账号身份与绑定不一致", 409);
-      if(bindings[0].profile_action!=="none"||bindings[0].account_status==="offline"||Number(bindings[0].account_group)===2)throw new LoginError("账号登录态已进入清理或隔离状态，请重新扫码",409);
+      if(bindings[0].profile_action!=="none"||bindings[0].account_status==="offline")throw new LoginError("账号登录态已失效，请通过登录态导入流程更新",409);
     }
     const applied = await applyEvent(connection, { eventId: `${source === "uploader" ? "upload" : source}:${eventId}`, accountId, status: states[event], source, code: event, message: typeof body.message === "string" ? body.message.slice(0, 500) : "", observedAt: dbDate(time) }, eligible);
     return { applied, statusChanged: applied && binding?.account_status !== states[event] };

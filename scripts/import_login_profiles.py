@@ -1,13 +1,14 @@
 """Import existing Douyin Edge profiles into an account upload group.
 
 The default mode verifies identities and prints a plan. Pass --apply to copy,
-verify, register, activate, and then remove the source profile directories.
+verify, register, and activate profiles while keeping the source directories.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -292,14 +293,21 @@ def load_accounts_and_groups(connection):
     )
 
 
-def match_account(profile: dict[str, Any], accounts: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def match_account(
+    profile: dict[str, Any],
+    accounts: dict[str, dict[str, Any]],
+    *,
+    create_missing: bool,
+) -> dict[str, Any]:
     account_id = str(profile.get("account_id") or "").strip()
     user_id = str(profile.get("user_id") or "").strip()
     if not account_id or not user_id:
         raise ImportErrorWithMessage("平台没有返回可用于匹配的抖音账号 ID 和用户 ID")
     account = accounts.get(account_id)
     if not account:
-        raise ImportErrorWithMessage(f"登录态账号 ID 不在中台现有账号中：{account_id}")
+        if not create_missing:
+            raise ImportErrorWithMessage(f"登录态账号 ID 不在中台现有账号中：{account_id}，如属全新账号请加 --create-accounts")
+        account = {"account_id": account_id, "account_group": 0, "total_follows": None}
     return {"account_id": account_id, "user_id": user_id, "account": account, "profile": profile}
 
 
@@ -310,6 +318,7 @@ def preflight(
     edge_path: Path,
     *,
     allow_running_group: bool = False,
+    create_missing_accounts: bool = False,
 ) -> list[dict[str, Any]]:
     accounts, groups, bindings = load_accounts_and_groups(connection)
     registry = read_registry_locked()
@@ -322,11 +331,35 @@ def preflight(
     seen_uids: set[str] = set()
     plans = []
 
+    required_ports: set[int] = set()
+    for source in profiles:
+        port_match = re.fullmatch(r"edge-(\d+)", source.name, re.IGNORECASE)
+        if not port_match:
+            raise ImportErrorWithMessage(f"登录态目录名必须带有 edge-端口号：{source.name}")
+        port = int(port_match.group(1))
+        if port < scan.FIRST_CDP_PORT or port > 65535:
+            raise ImportErrorWithMessage(f"目录 {source.name} 中的端口号无效")
+        if port in required_ports:
+            raise ImportErrorWithMessage(f"多个登录态目录使用了端口 {port}")
+        required_ports.add(port)
+
     for source in profiles:
         if scan._browser_uses_profile(source):
             raise ImportErrorWithMessage(f"登录态正在被 Edge 使用，请先由你手动关闭对应浏览器：{source}")
-        identity = verify_identity(source, edge_path, reserved_ports)
-        item = match_account(identity, accounts)
+        port_match = re.fullmatch(r"edge-(\d+)", source.name, re.IGNORECASE)
+        port = int(port_match.group(1))
+        existing_port = next((row for row in registry if int(row.get("cdp_port") or 0) == port), None)
+        if existing_port:
+            raise ImportErrorWithMessage(f"端口 {port} 已登记，拒绝复用")
+        if port in reserved_ports:
+            raise ImportErrorWithMessage(f"端口 {port} 已分配给其他登录态，拒绝复用")
+        current = scan._process_for_port(port)
+        if scan._port_accepts_connections(port):
+            raise ImportErrorWithMessage(f"端口 {port} 已被其他进程占用，拒绝复用")
+
+        verification_ports = set(reserved_ports) | required_ports
+        identity = verify_identity(source, edge_path, verification_ports)
+        item = match_account(identity, accounts, create_missing=create_missing_accounts)
         account_id, user_id = item["account_id"], item["user_id"]
         if account_id in seen_accounts or user_id in seen_uids:
             raise ImportErrorWithMessage(f"导入清单中出现重复账号身份：{account_id}")
@@ -364,8 +397,7 @@ def preflight(
         target_root = Path(group["profile_root"]).resolve()
         if target_root == source or target_root.is_relative_to(source):
             raise ImportErrorWithMessage(f"目标登录态目录位于源 profile 内部，拒绝导入：{source}")
-        target = target_root / f"edge-{uuid.uuid4()}"
-        port = scan._allocate_cdp_port(reserved_ports)
+        target = target_root / source.name
         reserved_ports.add(port)
         plans.append({
             **item,
@@ -478,7 +510,6 @@ def write_database_binding(connection, plan: dict[str, Any]) -> None:
     connection.begin()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT id FROM account_upload_group WHERE id=1 FOR UPDATE")
             cursor.execute(
                 "SELECT id,group_key,name,profile_root,system_type,deleted,desired_running,run_state "
                 "FROM account_upload_group WHERE id=%s FOR UPDATE",
@@ -494,6 +525,11 @@ def write_database_binding(connection, plan: dict[str, Any]) -> None:
             ):
                 raise ImportErrorWithMessage("预演后目标分组登录态目录发生变化，请重新运行")
 
+            cursor.execute(
+                "INSERT INTO account_info(account_id,total_tasks,account_status,account_group,platform) "
+                "VALUES(%s,0,'offline',%s,'抖音') ON DUPLICATE KEY UPDATE account_id=VALUES(account_id)",
+                (account_id, group["id"]),
+            )
             cursor.execute("SELECT account_group FROM account_info WHERE account_id=%s FOR UPDATE", (account_id,))
             account = cursor.fetchone()
             if not account:
@@ -599,11 +635,11 @@ def write_registry_entry(plan: dict[str, Any]) -> None:
                 if port > 0:
                     used_ports.add(port)
 
-        preferred_port = int((own_row or {}).get("cdp_port") or plan["port"])
+        preferred_port = int(plan["port"])
         current = scan._process_for_port(preferred_port)
         process_matches = bool(current and current[1] == scan._normalized_path(plan["target"]))
         if preferred_port in used_ports or (scan._port_accepts_connections(preferred_port) and not process_matches):
-            preferred_port = scan._allocate_cdp_port(used_ports | {preferred_port})
+            raise ImportErrorWithMessage(f"端口 {preferred_port} 已被占用，拒绝为该登录态改分配端口")
         plan["port"] = preferred_port
         entry = scanner_registry_entry(plan)
         rows = [row for row in rows if str(row.get("account_id") or "") != plan["account_id"]]
@@ -681,19 +717,9 @@ def import_one(connection, plan: dict[str, Any], edge_path: Path) -> None:
                 atomic_json(journal_path, journal)
         raise
 
-    remove_source = False
-    if plan["source"] != plan["target"] and plan["source"].exists():
-        if not scan._browser_uses_profile(plan["source"]):
-            try:
-                shutil.rmtree(plan["source"])
-                remove_source = True
-            except OSError:
-                pass
     journal["phase"] = "complete"
-    journal["source_removed"] = remove_source or not plan["source"].exists()
+    journal["source_removed"] = not plan["source"].exists()
     atomic_json(journal_path, journal)
-    if not journal["source_removed"]:
-        print(f"  已完成绑定，源目录仍保留，请检查后手动处理：{plan['source']}")
 
 
 def recover_pending(connection) -> None:
@@ -727,15 +753,8 @@ def recover_pending(connection) -> None:
             }
             write_registry_entry(plan)
             journal["port"] = plan["port"]
-            removed = not source.exists()
-            if source.exists() and not scan._browser_uses_profile(source):
-                try:
-                    shutil.rmtree(source)
-                    removed = True
-                except OSError:
-                    pass
             journal["phase"] = "complete"
-            journal["source_removed"] = removed
+            journal["source_removed"] = not source.exists()
             atomic_json(journal_path, journal)
             print(f"已恢复完成导入：{account_id}")
         else:
@@ -768,6 +787,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--profile", action="append", default=[], help="登录态目录，可重复指定")
     parser.add_argument("--manifest", type=Path, help="JSON 数组或包含 profiles 数组的清单文件")
     parser.add_argument("--apply", action="store_true", help="执行目录导入、账号绑定和在线激活")
+    parser.add_argument("--create-accounts", action="store_true",
+                        help="身份验证通过后为全新账号创建基础档案")
     parser.add_argument("--allow-running-group", action="store_true",
                         help="保留目标组运行状态，激活后上传器可能立即处理新账号")
     return parser.parse_args()
@@ -791,7 +812,8 @@ def main() -> int:
         elif has_pending_imports():
             raise ImportErrorWithMessage("发现未完成导入记录，预演模式不会执行恢复，请加 --apply 后处理")
         plans = preflight(connection, group, profiles, edge_path,
-                          allow_running_group=args.allow_running_group)
+                          allow_running_group=args.allow_running_group,
+                          create_missing_accounts=args.create_accounts)
         log_plan(plans, args.apply)
         if not args.apply:
             print("预演完成。确认账号和分组后，加 --apply 才会导入并激活账号。")

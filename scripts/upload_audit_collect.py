@@ -41,6 +41,11 @@ def audit_days(day, from_date, to_date):
             for offset in range((last - first).days + 1)]
 
 
+def default_audit_day(now):
+    """Return yesterday in the collection timezone for scheduled audits."""
+    return (now.date() - timedelta(days=1)).isoformat()
+
+
 def direct_day_uploads(client, start, end, page_limit):
     """Read works published in one day from the creator page, never from a local ledger."""
     uploads, seen = {}, set()
@@ -220,7 +225,7 @@ def main():
         parser.error('Invalid collection limits')
     load_env(ROOT / '.env.local')
     now = datetime.now(CST)
-    day = args.date or now.strftime('%Y-%m-%d')
+    day = args.date or default_audit_day(now)
     try:
         days = audit_days(args.date if (args.from_date or args.to_date) else day,
                           args.from_date, args.to_date)

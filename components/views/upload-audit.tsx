@@ -21,10 +21,10 @@ export function UploadAuditView({ range, onRangeChange, accounts }: {
   });
   const names = new Map(accounts.map(account => [account.id, account.name]));
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold">上传过审率</h2><p className="mt-1 text-sm text-zinc-500">每日 09:00、15:00、21:00 拉取数据；21:00 拉取结束后巡检并形成当天最终结果</p></div><DateRangePicker value={range} onChange={onRangeChange} /></div>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold">上传过审率</h2><p className="mt-1 text-sm text-zinc-500">每日 21:00 主采集结束后，巡检前一天发布的视频并形成最终结果</p></div><DateRangePicker value={range} onChange={onRangeChange} /></div>
     {error && <p role="alert" className="text-xs text-red-600">过审率查询失败：{error}</p>}
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Card className="p-4"><p className="text-xs text-zinc-500">综合过审率</p><p className="mt-2 text-2xl font-semibold tabular">{data ? percent(data.summary.passRate) : "—"}</p><p className="mt-1 text-[11px] text-zinc-400">正常视频 ÷ 当天成功发布视频</p></Card>
+      <Card className="p-4"><p className="text-xs text-zinc-500">综合过审率</p><p className="mt-2 text-2xl font-semibold tabular">{data ? percent(data.summary.passRate) : "—"}</p><p className="mt-1 text-[11px] text-zinc-400">正常视频 ÷ 当日成功发布视频</p></Card>
       <Card className="p-4"><p className="text-xs text-zinc-500">成功发布</p><p className="mt-2 text-2xl font-semibold tabular">{data ? compact(data.summary.uploadedCount) : "—"}</p><p className="mt-1 text-[11px] text-zinc-400">{data ? data.summary.accounts + " 个账号" : "等待巡检"}</p></Card>
       <Card className="p-4"><p className="text-xs text-zinc-500">正常视频</p><p className="mt-2 text-2xl font-semibold tabular">{data ? compact(data.summary.normalCount) : "—"}</p><p className="mt-1 text-[11px] text-zinc-400">仅统计审核通过且正常分发</p></Card>
       <Card className="p-4"><p className="text-xs text-zinc-500">异常与待确认</p><p className="mt-2 text-2xl font-semibold tabular">{data ? compact(data.summary.reviewingCount + data.summary.rejectedCount + data.summary.reducedCount + data.summary.privateCount + data.summary.deletedCount + data.summary.pendingCount) : "—"}</p><p className="mt-1 text-[11px] text-zinc-400">审核中、拒绝、限流及待确认</p></Card>
@@ -42,9 +42,9 @@ export function UploadAuditView({ range, onRangeChange, accounts }: {
           <span className="tabular text-right">{row.reviewing}</span>
           <span className="tabular text-right text-red-600">{row.rejected}</span>
           <span className="tabular text-right text-amber-600">{row.reduced + row.private + row.deleted}</span>
-          <span className="text-right text-[10px] text-zinc-500">{row.errorCode ? "查询异常" : row.isFinal ? "当天最终" : "巡检中"}</span>
+          <span className="text-right text-[10px] text-zinc-500">{row.errorCode ? "查询异常" : row.isFinal ? "最终结果" : "巡检中"}</span>
         </div>)}
-      </div> : !error && <EmptyList icon={<ShieldCheck className="h-5 w-5" />} title="暂无过审巡检结果" description="每天 21:00 拉取结束后自动巡检；首次结果生成后会在这里显示。" />}
+      </div> : !error && <EmptyList icon={<ShieldCheck className="h-5 w-5" />} title="暂无过审巡检结果" description="每天 21:00 主采集结束后自动巡检前一天的视频；首次结果生成后会在这里显示。" />}
     </Card>
     <p className="text-[11px] leading-5 text-zinc-400">统计起点为发布成功的网页作品，包含作品 ID；发布失败的任务不计入分母。“待确认”表示平台未返回明确审核状态，不当作通过。最后巡检：{data?.summary.checkedAt || "—"}。</p>
   </div>;
